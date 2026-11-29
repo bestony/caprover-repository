@@ -1,0 +1,78 @@
+captainVersion: 4
+services:
+    $$cap_appname:
+        image: ghcr.io/yetone/magpie:$$cap_magpie_version
+        # CapRover maps `command` to the container entrypoint, so the binary
+        # path must be included. `web` runs the browser UI on 3430 next to the
+        # gateway; without it the container runs `magpie serve` (gateway only).
+        command:
+            - /magpie
+            - web
+            - --addr
+            - 0.0.0.0:3430
+            - --no-open
+        volumes:
+            - $$cap_appname-config:/config
+        restart: always
+        environment:
+            # Fixed web key: the browser UI link stays valid across restarts.
+            MAGPIE_WEB_KEY: $$cap_web_key
+            # The public address magpie prints in its log and uses for links.
+            MAGPIE_PUBLIC_URL: https://$$cap_appname.$$cap_root_domain
+        caproverExtra:
+            # Port 3430 is the browser UI; it also answers the gateway's /v1
+            # routes, so this is the only port the reverse proxy needs.
+            containerHttpPort: '3430'
+            websocketSupport: 'true'
+caproverOneClickApp:
+    variables:
+        - id: $$cap_magpie_version
+          label: magpie Version
+          defaultValue: latest
+          description: Tag from https://github.com/yetone/magpie/pkgs/container/magpie (latest, stable, daily, edge, or a release like 0.1.1150)
+          validRegex: /^([^\s\/])+$/
+        - id: $$cap_web_key
+          label: Web UI Key
+          defaultValue: $$cap_gen_random_hex(16)
+          description: At least 16 letters, digits or - . _ ~ characters. Anyone with this key can change magpie and see its provider keys, keep it secret.
+          validRegex: /^[A-Za-z0-9._~-]{16,}$/
+    instructions:
+        start: >-
+            magpie is a gateway that serves your AI model providers and
+            subscriptions (ChatGPT, Claude, and more) to coding agents on
+            other computers. This template runs it with its browser UI, where
+            you add providers, sign in to subscriptions, and create gateway
+            keys.
+
+            All state (providers, keys, sign-ins, plugins, usage) is kept in a
+            persistent volume.
+        end: >-
+            magpie is deployed.
+
+            1. Enable HTTPS for $$cap_appname in the CapRover app settings.
+            The web UI link carries the admin key, so it must be encrypted.
+
+            2. Open the browser UI:
+
+            https://$$cap_appname.$$cap_root_domain/?k=$$cap_web_key
+
+            The key is traded for a cookie and removed from the address.
+            A browser stays signed in for 400 days.
+
+            3. In the UI, add your providers and sign in to subscriptions.
+            When a subscription sign-in ends on a localhost page that does
+            not load, copy its full address from the address bar and paste
+            it into the sign-in's Callback URL field.
+
+            4. Create a gateway key in the UI (Gateway section). Agents on
+            other computers connect at:
+
+            https://$$cap_appname.$$cap_root_domain/v1
+
+            using that gateway key. Requests without an enabled key get 401.
+
+            Full documentation: https://usemagpie.ai/docs/docker
+    displayName: magpie
+    isOfficial: false
+    description: AI model gateway serving providers and subscriptions to coding agents on other machines, with a browser UI
+    documentation: Taken from https://usemagpie.ai/docs/docker and https://github.com/yetone/magpie/blob/main/Dockerfile
