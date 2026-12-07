@@ -1,0 +1,95 @@
+captainVersion: 4
+services:
+    $$cap_appname:
+        image: ghcr.io/getpaseo/paseo-relay:$$cap_relay_version
+        restart: always
+        environment:
+            PASEO_RELAY_HOST: 0.0.0.0
+            PASEO_RELAY_PORT: '4000'
+            PASEO_RELAY_DRAIN: 'false'
+            PASEO_RELAY_ACCEPTORS: $$cap_acceptors
+            PASEO_RELAY_CONNECTIONS_PER_ACCEPTOR: $$cap_connections_per_acceptor
+            PASEO_RELAY_OOM_MIN_AVAILABLE_PERCENT: $$cap_oom_min_available_percent
+        caproverExtra:
+            containerHttpPort: '4000'
+            websocketSupport: 'true'
+caproverOneClickApp:
+    variables:
+        - id: $$cap_relay_version
+          label: Paseo Relay Version
+          defaultValue: latest
+          description: Tag from https://github.com/getpaseo/paseo-relay/pkgs/container/paseo-relay (latest or a commit tag like sha-<commit>)
+          validRegex: /^([^\s\/])+$/
+        - id: $$cap_acceptors
+          label: Listener Acceptors
+          defaultValue: '100'
+          description: Number of Cowboy TCP acceptor processes (boot-only setting).
+          validRegex: /^[1-9][0-9]*$/
+        - id: $$cap_connections_per_acceptor
+          label: Connections per Acceptor
+          defaultValue: '500'
+          description: TCP connections admitted per acceptor. Multiplied by Listener Acceptors, this sets the node ceiling for open WebSockets (default 50,000).
+          validRegex: /^[1-9][0-9]*$/
+        - id: $$cap_oom_min_available_percent
+          label: OOM Guard Floor (%)
+          defaultValue: '10'
+          description: Shed WebSockets when available host/cgroup-v2 memory drops below this percentage (0-50; 0 disables the guard).
+          validRegex: /^([0-9]|[1-4][0-9]|50)$/
+    instructions:
+        start: >-
+            Paseo Relay is the official self-hosted WebSocket relay for Paseo.
+            It forwards end-to-end encrypted traffic (Noise NK) between Paseo
+            daemons on your computers and Paseo mobile or desktop clients when
+            they cannot reach each other directly.
+
+            This service is stateless (no database or persistent volume) and
+            listens on container port 4000 behind CapRover Nginx with WebSocket
+            support enabled. Do not add Basic Auth or an HTML login gate in
+            front of this app, because native Paseo clients and daemons expect
+            direct WebSocket upgrades.
+        end: >-
+            Paseo Relay is deployed.
+
+            1. In CapRover, open $$cap_appname -> HTTP Settings:
+               - Enable HTTPS and Force HTTPS (WSS is required on public networks).
+               - Confirm WebSocket Support is enabled and Container HTTP Port is 4000.
+
+            2. Recommended Nginx hardening (Edit Default Nginx Configurations):
+               - Block public access to internal probes (/health, /ready, /metrics) by returning 404 in location = /health, /ready, and /metrics.
+               - Increase proxy_read_timeout and proxy_send_timeout (for example 3600s) and set proxy_buffering off for idle WebSocket sessions.
+               - Avoid logging $request_uri or $args so serverId and connectionId query parameters stay out of access logs.
+               - Optional personal/team allowlist: read ~/.paseo/server-id on each daemon host and reject unknown $arg_serverId values with 403 in Nginx. (serverId is a routing identifier, not a secret; combine this with `paseo daemon set-password`.)
+
+            3. Configure Paseo daemon on your computer (~/.paseo/config.json):
+               Merge the following fields (use host:port without https:// or /ws):
+
+               {
+                 "version": 1,
+                 "daemon": {
+                   "relay": {
+                     "enabled": true,
+                     "endpoint": "$$cap_appname.$$cap_root_domain:443",
+                     "publicEndpoint": "$$cap_appname.$$cap_root_domain:443",
+                     "useTls": true,
+                     "publicUseTls": true
+                   }
+                 }
+               }
+
+            4. Set the pairing link base URL only when needed:
+               `app.baseUrl` in ~/.paseo/config.json controls the base URL used when generating pairing links; it is separate from the relay transport address (`daemon.relay`) and defaults to https://app.paseo.sh.
+               Because paseo-relay only serves WebSocket relay traffic and does NOT host a browser pairing UI (opening https://$$cap_appname.$$cap_root_domain in a browser returns 404), keep `app.baseUrl` unchanged unless you either:
+               - host a compatible Paseo web pairing frontend at that HTTPS URL, or
+               - deliberately set `"app": { "baseUrl": "https://$$cap_appname.$$cap_root_domain" }` and only pair by scanning the QR code or pasting the full pairing link directly into the mobile Paseo App.
+
+            5. Restart the daemon and generate a fresh pairing QR code / link:
+
+               paseo daemon restart
+               paseo daemon status
+               paseo daemon pair --relay
+
+               Scan the new QR code or paste the new pairing link in the Paseo App, then test over cellular data to verify traffic routes through your relay.
+    displayName: Paseo Relay
+    isOfficial: false
+    description: Self-hosted WebSocket relay for Paseo — routes end-to-end encrypted traffic between Paseo daemons and mobile/desktop clients
+    documentation: Taken from https://github.com/getpaseo/paseo-relay and https://junki.cn/archives/eGJOIUJO
