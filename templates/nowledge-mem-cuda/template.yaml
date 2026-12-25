@@ -1,0 +1,99 @@
+captainVersion: 4
+services:
+    $$cap_appname:
+        image: nowledgelabs/mem:$$cap_mem_version
+        restart: always
+        # The image creates all three mount points owned by UID/GID 10001
+        # (nowledge), so Docker initializes these named volumes with matching
+        # ownership automatically.
+        volumes:
+            - $$cap_appname-data:/var/lib/nowledge-mem
+            - $$cap_appname-config:/etc/nowledge-mem
+            - $$cap_appname-cache:/var/cache/nowledge-mem
+        environment:
+            NOWLEDGE_MAX_REQUEST_BODY_SIZE: $$cap_max_request_body_size
+            NVIDIA_VISIBLE_DEVICES: $$cap_nvidia_visible_devices
+            NVIDIA_DRIVER_CAPABILITIES: compute,utility
+        caproverExtra:
+            containerHttpPort: '14242'
+            websocketSupport: 'true'
+caproverOneClickApp:
+    variables:
+        - id: $$cap_mem_version
+          label: Nowledge Mem Version (NVIDIA CUDA)
+          defaultValue: 0.10-cuda
+          description: CUDA tag from https://hub.docker.com/r/nowledgelabs/mem/tags (for example 0.10-cuda or 0.10.144-cuda). linux/amd64 only; latest-cuda does not exist.
+          validRegex: /^[^\s\/]+-cuda$/
+        - id: $$cap_nvidia_visible_devices
+          label: NVIDIA Visible Devices
+          defaultValue: all
+          description: GPUs exposed to the container when the Docker host uses the NVIDIA container runtime (all, 0, 0,1, or a GPU UUID).
+          validRegex: /^[^\s]+$/
+        - id: $$cap_max_request_body_size
+          label: Max Request Body Size
+          defaultValue: 2048MB
+          description: Maximum HTTP request body size accepted by Nowledge Mem (for example 2048MB for large ChatGPT, Claude, Alma, or ChatWise exports).
+          validRegex: /^[1-9][0-9]*(?:B|KB|MB|GB)$/i
+    instructions:
+        start: >-
+            Nowledge Mem is a self-hosted personal memory graph, MCP server, and
+            web UI (official image nowledgelabs/mem:<version>-cuda). This preset
+            uses the NVIDIA CUDA GPU-accelerated embedding runtime (linux/amd64
+            only).
+
+            Host prerequisites (Docker Swarm / CapRover):
+            - Install the NVIDIA driver and NVIDIA Container Toolkit on the host.
+            - Because CapRover runs on Docker Swarm (which ignores standalone
+              `--gpus` flags), configure `/etc/docker/daemon.json` with
+              `"default-runtime": "nvidia"` (and optional `node-generic-resources`
+              for multi-node Swarm scheduling) and restart Docker.
+            - Without host NVIDIA runtime setup, the container still starts but
+              falls back to CPU execution.
+
+            The image bundles the CUDA embedding runtime and cloudflared, not
+            GGUF model files.
+        end: >-
+            Nowledge Mem (NVIDIA CUDA) is deployed.
+
+            1. In CapRover, open $$cap_appname -> HTTP Settings:
+               - Enable HTTPS and Force HTTPS.
+               - Confirm Container HTTP Port is 14242 and WebSocket Support is enabled.
+
+            2. Recommended CapRover Nginx configuration (HTTP Settings -> Edit Default Nginx Configurations):
+               - Set `client_max_body_size 2048m;` (or match NOWLEDGE_MAX_REQUEST_BODY_SIZE) so large exports do not fail with HTTP 413 at Nginx.
+               - Set `proxy_buffering off;`, `proxy_read_timeout 600s;`, and `proxy_send_timeout 600s;` for SSE streaming endpoints (graph intelligence and /agent/ai-now/*).
+
+            3. Recommended Service Update Override (App Configs -> Edit Default Service Update Override):
+               Give KuzuDB 60 seconds to finish its final graph checkpoint on stop/restart. If you run a multi-node Swarm with advertised `NVIDIA-GPU` generic resources, also include `Resources.Reservations.GenericResources`:
+
+               TaskTemplate:
+                 ContainerSpec:
+                   StopGracePeriod: 60000000000
+                 Resources:
+                   Reservations:
+                     GenericResources:
+                       - DiscreteResourceSpec:
+                           Kind: NVIDIA-GPU
+                           Value: 1
+
+               (On a single-node host with `"default-runtime": "nvidia"` and no generic resources configured, keep only `StopGracePeriod`.)
+
+            4. Retrieve the auto-generated API key from the server shell (and optionally activate a Mem Vault license):
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem key
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem license activate <BASE64_LICENSE>
+
+               Then open https://$$cap_appname.$$cap_root_domain/app and paste the API key.
+
+            5. Verify NVIDIA GPU acceleration and semantic search readiness:
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem models status --json
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) curl -fsS http://127.0.0.1:14242/health/details
+
+               Confirm `model_states.local_llm.compute.accelerated` is `true` and `embedding.mode` is not `local-hash-fallback` (`embedding.degraded` is `false`).
+
+            6. Back up the $$cap_appname-data and $$cap_appname-config volumes regularly. Do not enable NOWLEDGE_NAS_BOOTSTRAP on an internet-exposed instance.
+    displayName: Nowledge Mem (NVIDIA CUDA)
+    isOfficial: false
+    description: Headless Nowledge Mem personal memory graph, MCP server, and web UI with NVIDIA CUDA GPU acceleration (linux/amd64)
+    documentation: Taken from https://mem.nowledge.co/docs/docker and https://github.com/nowledge-co/community/tree/main/docker

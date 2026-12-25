@@ -1,0 +1,78 @@
+captainVersion: 4
+services:
+    $$cap_appname:
+        image: nowledgelabs/mem:$$cap_mem_version
+        restart: always
+        # The image creates all three mount points owned by UID/GID 10001
+        # (nowledge), so Docker initializes these named volumes with matching
+        # ownership automatically.
+        volumes:
+            - $$cap_appname-data:/var/lib/nowledge-mem
+            - $$cap_appname-config:/etc/nowledge-mem
+            - $$cap_appname-cache:/var/cache/nowledge-mem
+        environment:
+            NOWLEDGE_MAX_REQUEST_BODY_SIZE: $$cap_max_request_body_size
+        caproverExtra:
+            containerHttpPort: '14242'
+            websocketSupport: 'true'
+caproverOneClickApp:
+    variables:
+        - id: $$cap_mem_version
+          label: Nowledge Mem Version (CPU)
+          defaultValue: latest
+          description: CPU tag from https://hub.docker.com/r/nowledgelabs/mem/tags (for example latest, 0.10, or 0.10.145). Multi-arch (linux/amd64 and linux/arm64).
+          validRegex: /^(?!.*-(?:cuda|vulkan)$)[^\s\/]+$/
+        - id: $$cap_max_request_body_size
+          label: Max Request Body Size
+          defaultValue: 2048MB
+          description: Maximum HTTP request body size accepted by Nowledge Mem (for example 2048MB for large ChatGPT, Claude, Alma, or ChatWise exports).
+          validRegex: /^[1-9][0-9]*(?:B|KB|MB|GB)$/i
+    instructions:
+        start: >-
+            Nowledge Mem is a self-hosted personal memory graph, MCP server, and
+            web UI (official image nowledgelabs/mem). This preset uses the
+            multi-arch CPU image (linux/amd64 and linux/arm64) with no GPU
+            required.
+
+            Data is stored in three persistent named volumes:
+            - data (/var/lib/nowledge-mem): KuzuDB graph and content store (back up).
+            - config (/etc/nowledge-mem): settings, license, API key, and device ID (back up).
+            - cache (/var/cache/nowledge-mem): embedding models and search index projection (rebuildable).
+
+            Recommended host memory: at least 4 GiB RAM (8 GiB+ for heavy
+            ingestion or feed/knowledge agents). The image bundles the embedding
+            runtime and cloudflared, not GGUF model files.
+        end: >-
+            Nowledge Mem (CPU) is deployed.
+
+            1. In CapRover, open $$cap_appname -> HTTP Settings:
+               - Enable HTTPS and Force HTTPS.
+               - Confirm Container HTTP Port is 14242 and WebSocket Support is enabled.
+
+            2. Recommended CapRover Nginx configuration (HTTP Settings -> Edit Default Nginx Configurations):
+               - Set `client_max_body_size 2048m;` (or match NOWLEDGE_MAX_REQUEST_BODY_SIZE) so large exports do not fail with HTTP 413 at Nginx.
+               - Set `proxy_buffering off;`, `proxy_read_timeout 600s;`, and `proxy_send_timeout 600s;` for SSE streaming endpoints (graph intelligence and /agent/ai-now/*).
+
+            3. Recommended Service Update Override (App Configs -> Edit Default Service Update Override):
+               Give KuzuDB 60 seconds to finish its final graph checkpoint on stop/restart (Docker defaults to 10s):
+
+               TaskTemplate:
+                 ContainerSpec:
+                   StopGracePeriod: 60000000000
+
+            4. Retrieve the auto-generated API key from the server shell (and optionally activate a Mem Vault license):
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem key
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem license activate <BASE64_LICENSE>
+
+               Then open https://$$cap_appname.$$cap_root_domain/app and paste the API key.
+
+            5. Verify semantic search readiness (embedding.mode should not be local-hash-fallback and embedding.degraded should be false after configuring a remote embedding provider or local GGUF model):
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) curl -fsS http://127.0.0.1:14242/health/details
+
+            6. Back up the $$cap_appname-data and $$cap_appname-config volumes regularly. Do not enable NOWLEDGE_NAS_BOOTSTRAP on an internet-exposed instance.
+    displayName: Nowledge Mem (CPU)
+    isOfficial: false
+    description: 'Headless Nowledge Mem personal memory graph, MCP server, and web UI (CPU multi-arch: linux/amd64 and linux/arm64, no GPU required)'
+    documentation: Taken from https://mem.nowledge.co/docs/docker and https://github.com/nowledge-co/community/tree/main/docker

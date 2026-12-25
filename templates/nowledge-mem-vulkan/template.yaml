@@ -1,0 +1,96 @@
+captainVersion: 4
+services:
+    $$cap_appname:
+        image: nowledgelabs/mem:$$cap_mem_version
+        restart: always
+        # The image creates the three data mount points owned by UID/GID 10001
+        # (nowledge). `/dev/dri:/dev/dri` bind-mounts host render nodes for
+        # AMD and Intel Vulkan GPU acceleration.
+        volumes:
+            - $$cap_appname-data:/var/lib/nowledge-mem
+            - $$cap_appname-config:/etc/nowledge-mem
+            - $$cap_appname-cache:/var/cache/nowledge-mem
+            - /dev/dri:/dev/dri
+        environment:
+            NOWLEDGE_MAX_REQUEST_BODY_SIZE: $$cap_max_request_body_size
+        caproverExtra:
+            containerHttpPort: '14242'
+            websocketSupport: 'true'
+caproverOneClickApp:
+    variables:
+        - id: $$cap_mem_version
+          label: Nowledge Mem Version (AMD / Intel Vulkan)
+          defaultValue: 0.10-vulkan
+          description: Vulkan tag from https://hub.docker.com/r/nowledgelabs/mem/tags (for example 0.10-vulkan or 0.10.145-vulkan). linux/amd64 only; latest-vulkan does not exist.
+          validRegex: /^[^\s\/]+-vulkan$/
+        - id: $$cap_max_request_body_size
+          label: Max Request Body Size
+          defaultValue: 2048MB
+          description: Maximum HTTP request body size accepted by Nowledge Mem (for example 2048MB for large ChatGPT, Claude, Alma, or ChatWise exports).
+          validRegex: /^[1-9][0-9]*(?:B|KB|MB|GB)$/i
+    instructions:
+        start: >-
+            Nowledge Mem is a self-hosted personal memory graph, MCP server, and
+            web UI (official image nowledgelabs/mem:<version>-vulkan). This
+            preset uses the Vulkan GPU-accelerated embedding runtime for AMD and
+            Intel GPUs (linux/amd64 only).
+
+            Host prerequisites (Docker Swarm / CapRover):
+            - The host must have `/dev/dri` (for example `/dev/dri/renderD128`);
+              this template bind-mounts `/dev/dri:/dev/dri` automatically.
+            - The container runs as non-root UID 10001 (`nowledge`), so after
+              deploy you must pass your host's numeric `render` group ID via
+              CapRover Service Update Override (`TaskTemplate.ContainerSpec.Groups`).
+            - Because Docker Swarm does not natively whitelist device cgroups
+              for bind-mounted `/dev/dri`, ensure device cgroup access is
+              granted on the host (for example via `swarm-device-access`).
+            - Without working GPU device access, the container still starts and
+              falls back to CPU execution.
+
+            The image bundles the Vulkan embedding runtime and cloudflared, not
+            GGUF model files.
+        end: >-
+            Nowledge Mem (AMD / Intel Vulkan) is deployed.
+
+            1. In CapRover, open $$cap_appname -> HTTP Settings:
+               - Enable HTTPS and Force HTTPS.
+               - Confirm Container HTTP Port is 14242 and WebSocket Support is enabled.
+
+            2. Configure the host `render` group ID and 60s stop grace period in App Configs -> Edit Default Service Update Override:
+               First find your host's numeric `render` GID (do NOT use the name "render", because host and container GIDs differ):
+
+               stat -c '%g' /dev/dri/renderD128
+
+               Then replace `105` below with that number:
+
+               TaskTemplate:
+                 ContainerSpec:
+                   Groups:
+                     - '105'
+                   StopGracePeriod: 60000000000
+
+               Note: Docker Swarm bind mounts (`/dev/dri:/dev/dri`) also require kernel device cgroup access on the host (for example by running `swarm-device-access`).
+
+            3. Recommended CapRover Nginx configuration (HTTP Settings -> Edit Default Nginx Configurations):
+               - Set `client_max_body_size 2048m;` (or match NOWLEDGE_MAX_REQUEST_BODY_SIZE) so large exports do not fail with HTTP 413 at Nginx.
+               - Set `proxy_buffering off;`, `proxy_read_timeout 600s;`, and `proxy_send_timeout 600s;` for SSE streaming endpoints (graph intelligence and /agent/ai-now/*).
+
+            4. Retrieve the auto-generated API key from the server shell (and optionally activate a Mem Vault license):
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem key
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem license activate <BASE64_LICENSE>
+
+               Then open https://$$cap_appname.$$cap_root_domain/app and paste the API key.
+
+            5. Verify AMD / Intel Vulkan GPU acceleration and semantic search readiness:
+
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) nmem models status --json
+               docker exec $(docker ps -qf name=srv-captain--$$cap_appname.1) curl -fsS http://127.0.0.1:14242/health/details
+
+               Confirm `model_states.local_llm.compute.accelerated` is `true` (if `cpu_only_reason` is `no_gpu_device`, check `/dev/dri`, the numeric `Groups` GID, and Swarm device cgroup access) and `embedding.mode` is not `local-hash-fallback` (`embedding.degraded` is `false`).
+
+            6. Back up the $$cap_appname-data and $$cap_appname-config volumes regularly. Do not enable NOWLEDGE_NAS_BOOTSTRAP on an internet-exposed instance.
+    displayName: Nowledge Mem (AMD / Intel Vulkan)
+    isOfficial: false
+    description: Headless Nowledge Mem personal memory graph, MCP server, and web UI with AMD / Intel Vulkan GPU acceleration (linux/amd64)
+    documentation: Taken from https://mem.nowledge.co/docs/docker and https://github.com/nowledge-co/community/tree/main/docker
